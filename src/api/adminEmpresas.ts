@@ -507,3 +507,109 @@ export async function applyEmpresaExcepcionInterna(
   const { data } = await adminClient.put(`/admin/empresas/${idEmpresa}/excepciones-internas/${codigo}`, payload);
   return data as { ok: boolean; item: { modulos: number; permisos: number; capacidades: number } };
 }
+
+export type FiscalCupoEstadoExterno = 'VIGENTE' | 'DESACTUALIZADO' | 'SIN_SALDO_VERIFICADO' | string;
+
+export type FiscalCupoSincronizacion = {
+  id_sincronizacion: number;
+  estado?: string;
+  cupos_disponibles?: number | null;
+  consultado_at?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+  error_code?: string | null;
+};
+
+export type FiscalCupoResumen = {
+  saldo_externo_laravel: number | null;
+  comprometido_internamente: number;
+  disponible_para_asignar: number | null;
+  estado_externo: FiscalCupoEstadoExterno;
+  ultima_sincronizacion_exitosa: FiscalCupoSincronizacion | null;
+  ultima_consulta?: FiscalCupoSincronizacion | null;
+  alerta_conciliacion: boolean;
+};
+
+export type FiscalCupoRespaldo = {
+  id_compra_externa?: number;
+  id_compra_laravel?: string | number | null;
+  codigo_paquete?: string | null;
+  nombre_paquete?: string | null;
+  cantidad_respaldada: number;
+  vigencia_hasta?: string | null;
+};
+
+export type FiscalCupoAsignacion = {
+  id_asignacion: number;
+  id_empresa: number;
+  suscripcion: {
+    id_suscripcion: number | null;
+    id_plan: number | null;
+    codigo_plan: string | null;
+  };
+  ciclo: 'MENSUAL' | 'ANUAL' | string;
+  periodo_desde: string;
+  periodo_hasta: string;
+  cantidad_asignada: number;
+  cantidad_reservada: number;
+  cantidad_consumida: number;
+  cantidad_disponible: number;
+  estado: string;
+  id_sincronizacion_respaldo?: number | null;
+  referencia_externa?: string | null;
+  motivo: string;
+  actor: { id_superadmin: number | null; email: string | null };
+  respaldos?: FiscalCupoRespaldo[];
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type FiscalCupoMovimiento = {
+  id_movimiento: number;
+  id_asignacion: number;
+  tipo: string;
+  cantidad: number;
+  saldo_posterior: number;
+  motivo: string;
+  actor: { id_superadmin: number | null; email: string | null };
+  id_documento_fiscal?: string | number | null;
+  created_at?: string | null;
+};
+
+export type CreateFiscalCupoAsignacionPayload = {
+  cantidad_asignada: number;
+  ciclo: 'MENSUAL' | 'ANUAL';
+  periodo_desde: string;
+  periodo_hasta: string;
+  motivo: string;
+  referencia_externa?: string;
+  idempotency_key: string;
+};
+
+export async function getFiscalCuposResumen() {
+  const { data } = await adminClient.get('/admin/fiscal/cupos/resumen');
+  return data as { ok: boolean; resumen: FiscalCupoResumen };
+}
+
+export async function syncFiscalCupos() {
+  const { data } = await adminClient.post('/admin/fiscal/cupos/sincronizaciones');
+  return data as { ok: boolean; sincronizacion: FiscalCupoSincronizacion; resumen: FiscalCupoResumen };
+}
+
+export async function getEmpresaFiscalCupoAsignaciones(idEmpresa: number) {
+  const { data } = await adminClient.get(`/admin/empresas/${idEmpresa}/fiscal-cupos/asignaciones`);
+  return data as { ok: boolean; id_empresa: number; items: FiscalCupoAsignacion[] };
+}
+
+export async function createEmpresaFiscalCupoAsignacion(
+  idEmpresa: number,
+  payload: CreateFiscalCupoAsignacionPayload,
+) {
+  const { data } = await adminClient.post(`/admin/empresas/${idEmpresa}/fiscal-cupos/asignaciones`, payload);
+  return data as { ok: boolean; item: FiscalCupoAsignacion; resumen: FiscalCupoResumen };
+}
+
+export async function getFiscalCupoAsignacionMovimientos(idAsignacion: number) {
+  const { data } = await adminClient.get(`/admin/fiscal/cupos/asignaciones/${idAsignacion}/movimientos`);
+  return data as { ok: boolean; id_asignacion: number; items: FiscalCupoMovimiento[] };
+}

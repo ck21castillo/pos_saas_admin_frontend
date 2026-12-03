@@ -383,6 +383,18 @@ select.form-control:disabled{
   z-index: 5000 !important;
 }
 
+/* Las modales manuales se renderizan con .modal + .d-block. El fondo pertenece
+   a la misma capa fija de Bootstrap para que todas atenúen y separen el
+   contenido subyacente de forma consistente. */
+.modal.d-block{
+  background: rgba(15, 23, 42, .54);
+  backdrop-filter: blur(2px);
+}
+
+[data-theme='dark'] .modal.d-block{
+  background: rgba(0, 0, 0, .68);
+}
+
 [data-theme='dark'] .swal2-popup{
   background: linear-gradient(180deg, rgba(10,14,22,.98), rgba(8,12,18,.98)) !important;
   color: rgba(255,255,255,0.9) !important;

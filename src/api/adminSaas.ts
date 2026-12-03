@@ -135,12 +135,42 @@ export type SaasPlan = {
   landing_destacado?: boolean;
   landing_etiqueta?: string | null;
   landing_cta_texto?: string | null;
+  familia_publica?: SaasPlanPublicFamily;
   created_at?: string | null;
   updated_at?: string | null;
 };
 
+export type SaasPlanPublicFamily = {
+  id_familia_publica?: number;
+  codigo: string;
+  nombre: string;
+  descripcion?: string | null;
+  orden: number;
+  activa: boolean;
+  respaldo?: boolean;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type SaasPlanPublicOffer = {
+  ciclo: SaasCiclo;
+  precio_cobrado: number;
+  precio_equivalente_mensual: number;
+  emisiones_facturacion_electronica: number | null;
+  beneficio_emisiones: SaasPlanPublicEmissionBenefit;
+  activa_publicamente: boolean;
+};
+
+export type SaasPlanPublicEmissionBenefit = {
+  titulo: string | null;
+  descripcion: string | null;
+  icono: string | null;
+};
+
 export type SaasPlanPublicBenefit = {
   id_beneficio?: number;
+  id_funcion_publica?: number | null;
+  codigo_funcion_publica?: string | null;
   codigo_capacidad?: string | null;
   titulo: string;
   descripcion?: string | null;
@@ -157,12 +187,36 @@ export type SaveSaasPlanPublicProfilePayload = {
   landing_etiqueta?: string | null;
   landing_cta_texto: string;
   beneficios: SaasPlanPublicBenefit[];
+  familia_publica_codigo: string | null;
+  ofertas_por_ciclo: Record<SaasCiclo, Pick<SaasPlanPublicOffer, 'ciclo' | 'emisiones_facturacion_electronica' | 'beneficio_emisiones' | 'activa_publicamente'>>;
 };
 
 export type SaasPlanPublicProfileResponse = {
   ok: boolean;
   plan: SaasPlan;
   beneficios: SaasPlanPublicBenefit[];
+  ofertas_por_ciclo: Record<SaasCiclo, SaasPlanPublicOffer>;
+};
+
+export type SaasPlanAvailablePublicFeature = {
+  id_funcion_publica: number;
+  codigo: string;
+  titulo: string;
+  descripcion: string | null;
+  icono: string;
+  codigo_capacidad: string | null;
+  orden: number;
+  activa: boolean;
+  importada: boolean;
+};
+
+export type SaasPlanAvailablePublicFeaturesResponse = {
+  ok: boolean;
+  items: SaasPlanAvailablePublicFeature[];
+};
+
+export type ImportSaasPlanPublicFeaturesResponse = SaasPlanPublicProfileResponse & {
+  importadas: number;
 };
 
 export type SaasCanalPago = {
@@ -285,6 +339,38 @@ export async function getPlanPublicProfile(idPlan: number) {
 export async function savePlanPublicProfile(idPlan: number, payload: SaveSaasPlanPublicProfilePayload) {
   const { data } = await adminClient.put(`/admin/saas/planes/${idPlan}/publico`, payload);
   return data as SaasPlanPublicProfileResponse;
+}
+
+export async function listAvailablePlanPublicFeatures(idPlan: number) {
+  const { data } = await adminClient.get(`/admin/saas/planes/${idPlan}/publico/funciones-disponibles`);
+  return data as SaasPlanAvailablePublicFeaturesResponse;
+}
+
+export async function importPlanPublicFeatures(idPlan: number, idsFuncionPublica: number[]) {
+  const { data } = await adminClient.post(`/admin/saas/planes/${idPlan}/publico/funciones`, {
+    ids_funcion_publica: idsFuncionPublica,
+  });
+  return data as ImportSaasPlanPublicFeaturesResponse;
+}
+
+export async function listSaasPlanPublicFamilies(active = false) {
+  const { data } = await adminClient.get('/admin/saas/familias-publicas', {
+    params: active ? { active: 1 } : undefined,
+  });
+  return data as { ok: boolean; items: SaasPlanPublicFamily[] };
+}
+
+export async function createSaasPlanPublicFamily(payload: Omit<SaasPlanPublicFamily, 'id_familia_publica' | 'respaldo' | 'created_at' | 'updated_at'>) {
+  const { data } = await adminClient.post('/admin/saas/familias-publicas', payload);
+  return data as { ok: boolean; item: SaasPlanPublicFamily };
+}
+
+export async function updateSaasPlanPublicFamily(
+  idFamilia: number,
+  payload: Omit<SaasPlanPublicFamily, 'id_familia_publica' | 'respaldo' | 'created_at' | 'updated_at'>,
+) {
+  const { data } = await adminClient.put(`/admin/saas/familias-publicas/${idFamilia}`, payload);
+  return data as { ok: boolean; item: SaasPlanPublicFamily };
 }
 
 export async function getPlanCapabilities(idPlan: number) {

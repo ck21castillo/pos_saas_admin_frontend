@@ -21,6 +21,7 @@ import {
 import { getTenantHealth, type TenantHealthItem } from '../../api/adminTenantHealth';
 import SaasSubscriptionPanel from './SaasSubscriptionPanel';
 import CommercialAccessPanel from './CommercialAccessPanel';
+import FiscalCuposPanel from './FiscalCuposPanel';
 import { isBusinessCapabilityEditable } from './businessCapabilities';
 
 type ModRow = EmpresaModuloItem;
@@ -121,7 +122,7 @@ export default function EmpresaDetailPage() {
     const { id } = useParams();
     const idEmpresa = Number(id || 0);
 
-    const [tab, setTab] = useState<'configuracion' | 'modulos' | 'usuarios' | 'suscripcion' | 'accesos'>('configuracion');
+    const [tab, setTab] = useState<'configuracion' | 'modulos' | 'usuarios' | 'suscripcion' | 'accesos' | 'cupos-fiscales'>('configuracion');
 
     const [mods, setMods] = useState<ModRow[]>([]);
     const [perms, setPerms] = useState<PermRow[]>([]);
@@ -429,9 +430,15 @@ export default function EmpresaDetailPage() {
                     >
                         Accesos comerciales
                     </button>
+                    <button
+                        className={`btn btn-sm ${tab === 'cupos-fiscales' ? 'btn-primary' : 'btn-outline-primary'}`}
+                        onClick={() => setTab('cupos-fiscales')}
+                    >
+                        Cupos fiscales
+                    </button>
                 </div>
 
-                {tab !== 'accesos' && (
+                {tab !== 'accesos' && tab !== 'cupos-fiscales' && (
                 <input
                     className="form-control"
                     placeholder={
@@ -460,6 +467,8 @@ export default function EmpresaDetailPage() {
                 <div className="py-4">Cargando...</div>
             ) : tab === 'accesos' ? (
                 <CommercialAccessPanel idEmpresa={idEmpresa} modulos={visibleMods} permisos={perms} />
+            ) : tab === 'cupos-fiscales' ? (
+                <FiscalCuposPanel idEmpresa={idEmpresa} />
             ) : tab === 'suscripcion' ? (
                 <SaasSubscriptionPanel idEmpresa={idEmpresa} onSynced={load} />
             ) : tab === 'configuracion' ? (

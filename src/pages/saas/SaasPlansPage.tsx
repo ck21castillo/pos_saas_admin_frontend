@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Swal from 'sweetalert2';
 import SupportBlockDiagnosticModal from '../../components/SupportBlockDiagnosticModal';
 import MI from '../../components/MI';
@@ -6,19 +6,28 @@ import PageLayout from '../../layout/PageLayout';
 import {
   SAAS_MANAGED_CAPABILITY_ORDER,
   actualizarPlanSaas,
+  createSaasPlanPublicFamily,
   crearPlanSaas,
+  importPlanPublicFeatures,
+  listAvailablePlanPublicFeatures,
   getPlanCapabilities,
   getPlanPublicProfile,
   isSyncPending,
   listarPlanesSaas,
+  listSaasPlanPublicFamilies,
   orderSaasCapabilities,
   savePlanCapabilities,
   savePlanPublicProfile,
+  updateSaasPlanPublicFamily,
   type SaasCapabilityBlockDiagnostic,
+  type SaasCiclo,
   type SaasManagedCapabilityCode,
   type SaasPlan,
   type SaasPlanCapability,
   type SaasPlanPublicBenefit,
+  type SaasPlanAvailablePublicFeature,
+  type SaasPlanPublicFamily,
+  type SaasPlanPublicOffer,
   type SaveSaasPlanPublicProfilePayload,
   type SaveSaasPlanPayload,
 } from '../../api/adminSaas';
@@ -43,7 +52,26 @@ const emptyPlan: SaveSaasPlanPayload = {
 const inputStyle = { height: 46, borderRadius: 8 };
 type EditorTab = 'comercial' | 'capacidades' | 'publica';
 
-const emptyPublicProfile: SaveSaasPlanPublicProfilePayload = {
+type PublicProfileForm = Omit<SaveSaasPlanPublicProfilePayload, 'ofertas_por_ciclo'> & {
+  ofertas_por_ciclo: Record<SaasCiclo, SaasPlanPublicOffer>;
+};
+
+type PublicFamilyEditor = Omit<SaasPlanPublicFamily, 'id_familia_publica' | 'respaldo' | 'created_at' | 'updated_at'> & {
+  id_familia_publica?: number;
+};
+
+function emptyOffer(ciclo: SaasCiclo): SaasPlanPublicOffer {
+  return {
+    ciclo,
+    precio_cobrado: 0,
+    precio_equivalente_mensual: 0,
+    emisiones_facturacion_electronica: null,
+    beneficio_emisiones: { titulo: null, descripcion: null, icono: null },
+    activa_publicamente: true,
+  };
+}
+
+const emptyPublicProfile: PublicProfileForm = {
   landing_titulo: '',
   landing_resumen: '',
   landing_icono: '',
@@ -51,6 +79,11 @@ const emptyPublicProfile: SaveSaasPlanPublicProfilePayload = {
   landing_etiqueta: '',
   landing_cta_texto: '',
   beneficios: [],
+  familia_publica_codigo: null,
+  ofertas_por_ciclo: {
+    MENSUAL: emptyOffer('MENSUAL'),
+    ANUAL: emptyOffer('ANUAL'),
+  },
 };
 
 const CAPABILITY_FALLBACKS: Record<SaasManagedCapabilityCode, Omit<SaasPlanCapability, 'incluida'>> = {
@@ -175,7 +208,11 @@ function boolValue(value: unknown, fallback = false): boolean {
   return fallback;
 }
 
-function publicProfileFromResponse(plan: SaasPlan, beneficios: SaasPlanPublicBenefit[] = []): SaveSaasPlanPublicProfilePayload {
+function publicProfileFromResponse(
+  plan: SaasPlan,
+  beneficios: SaasPlanPublicBenefit[] = [],
+  offers?: Record<SaasCiclo, SaasPlanPublicOffer>,
+): PublicProfileForm {
   return {
     landing_titulo: plan.landing_titulo || '',
     landing_resumen: plan.landing_resumen || '',
@@ -187,10 +224,15 @@ function publicProfileFromResponse(plan: SaasPlan, beneficios: SaasPlanPublicBen
       ...benefit,
       incluido: boolValue(benefit.incluido, true),
     })),
+    familia_publica_codigo: plan.familia_publica?.respaldo ? null : plan.familia_publica?.codigo ?? null,
+    ofertas_por_ciclo: {
+      MENSUAL: offers?.MENSUAL ?? emptyOffer('MENSUAL'),
+      ANUAL: offers?.ANUAL ?? emptyOffer('ANUAL'),
+    },
   };
 }
 
-function publicProfilePayload(profile: SaveSaasPlanPublicProfilePayload): SaveSaasPlanPublicProfilePayload {
+function publicProfilePayload(profile: PublicProfileForm): SaveSaasPlanPublicProfilePayload {
   return {
     landing_titulo: emptyToNull(profile.landing_titulo),
     landing_resumen: emptyToNull(profile.landing_resumen),
@@ -207,6 +249,33 @@ function publicProfilePayload(profile: SaveSaasPlanPublicProfilePayload): SaveSa
       incluido: boolValue(benefit.incluido),
       orden: Number(benefit.orden || 0),
     })),
+    familia_publica_codigo: emptyToNull(profile.familia_publica_codigo),
+    ofertas_por_ciclo: {
+      MENSUAL: {
+        ciclo: 'MENSUAL',
+        emisiones_facturacion_electronica: profile.ofertas_por_ciclo.MENSUAL.emisiones_facturacion_electronica === null
+          ? null
+          : Number(profile.ofertas_por_ciclo.MENSUAL.emisiones_facturacion_electronica),
+        beneficio_emisiones: {
+          titulo: emptyToNull(profile.ofertas_por_ciclo.MENSUAL.beneficio_emisiones.titulo),
+          descripcion: emptyToNull(profile.ofertas_por_ciclo.MENSUAL.beneficio_emisiones.descripcion),
+          icono: emptyToNull(profile.ofertas_por_ciclo.MENSUAL.beneficio_emisiones.icono),
+        },
+        activa_publicamente: boolValue(profile.ofertas_por_ciclo.MENSUAL.activa_publicamente, true),
+      },
+      ANUAL: {
+        ciclo: 'ANUAL',
+        emisiones_facturacion_electronica: profile.ofertas_por_ciclo.ANUAL.emisiones_facturacion_electronica === null
+          ? null
+          : Number(profile.ofertas_por_ciclo.ANUAL.emisiones_facturacion_electronica),
+        beneficio_emisiones: {
+          titulo: emptyToNull(profile.ofertas_por_ciclo.ANUAL.beneficio_emisiones.titulo),
+          descripcion: emptyToNull(profile.ofertas_por_ciclo.ANUAL.beneficio_emisiones.descripcion),
+          icono: emptyToNull(profile.ofertas_por_ciclo.ANUAL.beneficio_emisiones.icono),
+        },
+        activa_publicamente: boolValue(profile.ofertas_por_ciclo.ANUAL.activa_publicamente, true),
+      },
+    },
   };
 }
 
@@ -245,9 +314,24 @@ export default function SaasPlansPage() {
   const [loadingCapabilities, setLoadingCapabilities] = useState(false);
   const [savingCapabilities, setSavingCapabilities] = useState(false);
   const [supportBlockDiagnostic, setSupportBlockDiagnostic] = useState<SaasCapabilityBlockDiagnostic | null>(null);
-  const [publicProfile, setPublicProfile] = useState<SaveSaasPlanPublicProfilePayload>(emptyPublicProfile);
+  const [publicProfile, setPublicProfile] = useState<PublicProfileForm>(emptyPublicProfile);
   const [loadingPublicProfile, setLoadingPublicProfile] = useState(false);
   const [savingPublicProfile, setSavingPublicProfile] = useState(false);
+  const [families, setFamilies] = useState<SaasPlanPublicFamily[]>([]);
+  const [loadingFamilies, setLoadingFamilies] = useState(false);
+  const [savingFamily, setSavingFamily] = useState(false);
+  const [familyEditor, setFamilyEditor] = useState<PublicFamilyEditor | null>(null);
+  const [previewCycle, setPreviewCycle] = useState<SaasCiclo>('ANUAL');
+  const [showFeatureImport, setShowFeatureImport] = useState(false);
+  const [availableFeatures, setAvailableFeatures] = useState<SaasPlanAvailablePublicFeature[]>([]);
+  const [loadingAvailableFeatures, setLoadingAvailableFeatures] = useState(false);
+  const [availableFeaturesError, setAvailableFeaturesError] = useState<string | null>(null);
+  const [featureSearch, setFeatureSearch] = useState('');
+  const [selectedFeatureIds, setSelectedFeatureIds] = useState<number[]>([]);
+  const [importingFeatures, setImportingFeatures] = useState(false);
+  const featureImportCloseRef = useRef<HTMLButtonElement>(null);
+  const featureImportTriggerRef = useRef<HTMLButtonElement>(null);
+  const wasFeatureImportOpenRef = useRef(false);
 
   const load = async () => {
     setLoading(true);
@@ -261,9 +345,32 @@ export default function SaasPlansPage() {
     }
   };
 
+  const loadFamilies = async () => {
+    setLoadingFamilies(true);
+    try {
+      const result = await listSaasPlanPublicFamilies(false);
+      setFamilies(result.items || []);
+    } catch (error: unknown) {
+      await Swal.fire('Error', apiErrorMessage(error, 'No se pudieron cargar las familias públicas.'), 'error');
+    } finally {
+      setLoadingFamilies(false);
+    }
+  };
+
   useEffect(() => {
     load();
+    void loadFamilies();
   }, []);
+
+  useEffect(() => {
+    if (showFeatureImport) {
+      wasFeatureImportOpenRef.current = true;
+      featureImportCloseRef.current?.focus();
+    } else if (wasFeatureImportOpenRef.current) {
+      featureImportTriggerRef.current?.focus();
+      wasFeatureImportOpenRef.current = false;
+    }
+  }, [showFeatureImport]);
 
   const monthlyTotal = useMemo(() => {
     return Number(form.precio_mensual || 0) + Number(form.precio_whatsapp_mensual || 0);
@@ -286,6 +393,7 @@ export default function SaasPlansPage() {
     setForm(emptyPlan);
     setCapabilities([]);
     setPublicProfile(emptyPublicProfile);
+    setShowFeatureImport(false);
     setEditorTab('comercial');
     setShowEditor(true);
   };
@@ -311,7 +419,7 @@ export default function SaasPlansPage() {
     setLoadingPublicProfile(true);
     try {
       const out = await getPlanPublicProfile(idPlan);
-      setPublicProfile(publicProfileFromResponse(out.plan, out.beneficios || []));
+      setPublicProfile(publicProfileFromResponse(out.plan, out.beneficios || [], out.ofertas_por_ciclo));
     } catch (error: unknown) {
       setPublicProfile(emptyPublicProfile);
       await Swal.fire('Error', apiErrorMessage(error, 'No se pudo cargar la ficha publica.'), 'error');
@@ -413,8 +521,70 @@ export default function SaasPlansPage() {
     }
   };
 
-  const updatePublicProfile = <K extends keyof SaveSaasPlanPublicProfilePayload>(key: K, value: SaveSaasPlanPublicProfilePayload[K]) => {
+  const updatePublicProfile = <K extends keyof PublicProfileForm>(key: K, value: PublicProfileForm[K]) => {
     setPublicProfile((current) => ({ ...current, [key]: value }));
+  };
+
+  const updateOffer = <K extends keyof SaasPlanPublicOffer>(
+    ciclo: SaasCiclo,
+    key: K,
+    value: SaasPlanPublicOffer[K],
+  ) => {
+    setPublicProfile((current) => ({
+      ...current,
+      ofertas_por_ciclo: {
+        ...current.ofertas_por_ciclo,
+        [ciclo]: { ...current.ofertas_por_ciclo[ciclo], [key]: value },
+      },
+    }));
+  };
+
+  const updateEmissionBenefit = <K extends keyof SaasPlanPublicOffer['beneficio_emisiones']>(
+    ciclo: SaasCiclo,
+    key: K,
+    value: SaasPlanPublicOffer['beneficio_emisiones'][K],
+  ) => {
+    setPublicProfile((current) => ({
+      ...current,
+      ofertas_por_ciclo: {
+        ...current.ofertas_por_ciclo,
+        [ciclo]: {
+          ...current.ofertas_por_ciclo[ciclo],
+          beneficio_emisiones: { ...current.ofertas_por_ciclo[ciclo].beneficio_emisiones, [key]: value },
+        },
+      },
+    }));
+  };
+
+  const openNewFamily = () => setFamilyEditor({ codigo: '', nombre: '', descripcion: '', orden: 100, activa: true });
+
+  const saveFamily = async () => {
+    if (!familyEditor) return;
+    if (!familyEditor.codigo.trim() || !familyEditor.nombre.trim()) {
+      await Swal.fire('Faltan datos', 'Código y nombre son obligatorios.', 'warning');
+      return;
+    }
+    const payload = {
+      codigo: familyEditor.codigo.trim().toUpperCase(),
+      nombre: familyEditor.nombre.trim(),
+      descripcion: emptyToNull(familyEditor.descripcion),
+      orden: Number(familyEditor.orden || 0),
+      activa: Boolean(familyEditor.activa),
+    };
+    setSavingFamily(true);
+    try {
+      const result = familyEditor.id_familia_publica
+        ? await updateSaasPlanPublicFamily(familyEditor.id_familia_publica, payload)
+        : await createSaasPlanPublicFamily(payload);
+      await loadFamilies();
+      if (!familyEditor.id_familia_publica) updatePublicProfile('familia_publica_codigo', result.item.codigo);
+      setFamilyEditor(null);
+      await Swal.fire('Familia guardada', 'La familia pública quedó disponible para organizar los planes.', 'success');
+    } catch (error: unknown) {
+      await Swal.fire('Error', apiErrorMessage(error, 'No se pudo guardar la familia pública.'), 'error');
+    } finally {
+      setSavingFamily(false);
+    }
   };
 
   const updateBenefit = (index: number, key: keyof SaasPlanPublicBenefit, value: SaasPlanPublicBenefit[keyof SaasPlanPublicBenefit]) => {
@@ -436,6 +606,57 @@ export default function SaasPlansPage() {
         orden: (publicProfile.beneficios.length + 1) * 10,
       },
     ]);
+  };
+
+  const openFeatureImport = async () => {
+    if (!selected) return;
+    setShowFeatureImport(true);
+    setFeatureSearch('');
+    setSelectedFeatureIds([]);
+    setAvailableFeaturesError(null);
+    setLoadingAvailableFeatures(true);
+    try {
+      const result = await listAvailablePlanPublicFeatures(selected.id_plan);
+      setAvailableFeatures(result.items || []);
+    } catch (error: unknown) {
+      setAvailableFeatures([]);
+      setAvailableFeaturesError(apiErrorMessage(error, 'No se pudo cargar el catálogo de funciones.'));
+    } finally {
+      setLoadingAvailableFeatures(false);
+    }
+  };
+
+  const closeFeatureImport = () => {
+    if (loadingAvailableFeatures || importingFeatures) return;
+    setShowFeatureImport(false);
+  };
+
+  const toggleFeatureSelection = (idFuncionPublica: number) => {
+    setSelectedFeatureIds((current) => current.includes(idFuncionPublica)
+      ? current.filter((id) => id !== idFuncionPublica)
+      : [...current, idFuncionPublica]);
+  };
+
+  const importSelectedFeatures = async () => {
+    if (!selected || selectedFeatureIds.length === 0 || importingFeatures) return;
+    setImportingFeatures(true);
+    try {
+      const result = await importPlanPublicFeatures(selected.id_plan, selectedFeatureIds);
+      setSelected(result.plan);
+      setPlans((current) => current.map((plan) => plan.id_plan === result.plan.id_plan ? result.plan : plan));
+      setPublicProfile(publicProfileFromResponse(result.plan, result.beneficios || [], result.ofertas_por_ciclo));
+      setShowFeatureImport(false);
+      setSelectedFeatureIds([]);
+      await Swal.fire(
+        'Funciones agregadas',
+        result.importadas === 1 ? 'Se agregó 1 función al plan.' : `Se agregaron ${result.importadas} funciones al plan.`,
+        'success',
+      );
+    } catch (error: unknown) {
+      await Swal.fire('No se pudieron agregar las funciones', apiErrorMessage(error, 'Intenta nuevamente.'), 'error');
+    } finally {
+      setImportingFeatures(false);
+    }
   };
 
   const removeBenefit = (index: number) => {
@@ -476,15 +697,24 @@ export default function SaasPlansPage() {
     try {
       const out = await savePlanPublicProfile(selected.id_plan, publicProfilePayload(publicProfile));
       setSelected(out.plan);
-      setPublicProfile(publicProfileFromResponse(out.plan, out.beneficios || []));
+      setPublicProfile(publicProfileFromResponse(out.plan, out.beneficios || [], out.ofertas_por_ciclo));
       await load();
-      await Swal.fire('Ficha publica guardada', 'La landing recibira este contenido cuando el plan sea publico y activo.', 'success');
+      await Swal.fire('Ficha publica guardada', 'La landing recibirá este contenido cuando el plan se muestre públicamente; si aún no está disponible, se verá como Próximamente.', 'success');
     } catch (error: unknown) {
       await Swal.fire('Error', apiErrorMessage(error, 'No se pudo guardar la ficha publica.'), 'error');
     } finally {
       setSavingPublicProfile(false);
     }
   };
+
+  const previewOffer = publicProfile.ofertas_por_ciclo[previewCycle];
+  const selectedFamily = families.find((family) => family.codigo === publicProfile.familia_publica_codigo) ?? null;
+  const filteredAvailableFeatures = useMemo(() => {
+    const term = featureSearch.trim().toLocaleLowerCase('es-CO');
+    if (!term) return availableFeatures;
+    return availableFeatures.filter((feature) => [feature.titulo, feature.descripcion, feature.codigo]
+      .some((value) => String(value ?? '').toLocaleLowerCase('es-CO').includes(term)));
+  }, [availableFeatures, featureSearch]);
 
   return (
     <PageLayout title="Planes y precios">
@@ -544,7 +774,11 @@ export default function SaasPlansPage() {
                         <span className={`badge ${plan.activo ? 'bg-success' : 'bg-secondary'}`}>
                           {plan.activo ? 'Activo' : 'Inactivo'}
                         </span>
-                        {plan.visible_publico && <div className="text-muted small">Publico</div>}
+                        {plan.visible_publico ? (
+                          <div className="text-muted small">{plan.activo ? 'Publicado y disponible' : 'Próximamente en landing'}</div>
+                        ) : (
+                          <div className="text-muted small">No se muestra en landing</div>
+                        )}
                       </td>
                       <td className="text-end">
                         <button className="btn btn-outline-primary btn-sm" onClick={() => editPlan(plan)}>Editar</button>
@@ -654,15 +888,21 @@ export default function SaasPlansPage() {
                   <input className="form-control" style={inputStyle} type="number" value={form.orden} onChange={(e) => update('orden', Number(e.target.value || 0))} />
                 </div>
                 <div className="col-md-4 d-flex align-items-end">
-                  <div className="form-check form-switch mb-2">
+                  <div className="mb-2">
+                    <div className="form-check form-switch">
                     <input className="form-check-input" type="checkbox" checked={form.visible_publico} onChange={(e) => update('visible_publico', e.target.checked)} />
-                    <label className="form-check-label">Visible publicamente</label>
+                    <label className="form-check-label">Mostrar en landing</label>
+                    </div>
+                    <div className="form-text">Publica la tarjeta; no habilita solicitudes por sí sola.</div>
                   </div>
                 </div>
                 <div className="col-md-4 d-flex align-items-end">
-                  <div className="form-check form-switch mb-2">
+                  <div className="mb-2">
+                    <div className="form-check form-switch">
                     <input className="form-check-input" type="checkbox" checked={form.activo} onChange={(e) => update('activo', e.target.checked)} />
-                    <label className="form-check-label">Plan activo</label>
+                    <label className="form-check-label">Disponible para contratación</label>
+                    </div>
+                    <div className="form-text">Si está apagado y se muestra, aparecerá como Próximamente.</div>
                   </div>
                 </div>
               </div>
@@ -737,7 +977,7 @@ export default function SaasPlansPage() {
                 <div className="d-flex align-items-start justify-content-between gap-3 flex-wrap mb-3">
                   <div>
                     <div className="fw-bold">Ficha publica de landing</div>
-                    <div className="text-muted small">Este contenido se muestra para planes activos y visibles publicamente.</div>
+                    <div className="text-muted small">Este contenido se muestra en landing cuando el plan está publicado; si no está disponible, se verá como Próximamente.</div>
                   </div>
                   {selected && (
                     <button className="btn btn-outline-primary btn-sm" onClick={savePublicProfile} disabled={loadingPublicProfile || savingPublicProfile}>
@@ -753,13 +993,39 @@ export default function SaasPlansPage() {
                 ) : (
                   <div className="row g-4">
                     <div className="col-12 col-xl-8">
-                      {(!form.activo || !form.visible_publico) && (
+                      {!form.visible_publico ? (
                         <div className="alert alert-warning py-2">
-                          Este plan se puede editar, pero no se presentara como publicado mientras este inactivo o no sea visible publicamente.
+                          Este plan se puede editar, pero no se mostrará en landing hasta activar “Mostrar en landing”.
+                        </div>
+                      ) : !form.activo && (
+                        <div className="alert alert-info py-2">
+                          Este plan se mostrará en landing como Próximamente, sin permitir solicitudes, hasta habilitar “Disponible para contratación”.
                         </div>
                       )}
 
                       <div className="row g-3">
+                        <div className="col-md-8">
+                          <label className="form-label" htmlFor="landingFamilia">Familia pública</label>
+                          <select
+                            id="landingFamilia"
+                            className="form-select"
+                            value={publicProfile.familia_publica_codigo || ''}
+                            disabled={loadingFamilies || savingPublicProfile}
+                            onChange={(e) => updatePublicProfile('familia_publica_codigo', e.target.value || null)}
+                          >
+                            <option value="">Otros planes (familia de respaldo)</option>
+                            {families.map((family) => (
+                              <option key={family.codigo} value={family.codigo} disabled={!family.activa}>
+                                {family.nombre} ({family.codigo})
+                              </option>
+                            ))}
+                          </select>
+                          <div className="form-text">La landing agrupa las tarjetas por esta familia; no se infiere desde el código del plan.</div>
+                        </div>
+                        <div className="col-md-4 d-flex align-items-end gap-2">
+                          <button className="btn btn-outline-primary w-100" type="button" onClick={openNewFamily} disabled={savingPublicProfile}>Nueva familia</button>
+                          <button className="btn btn-outline-secondary text-nowrap" type="button" onClick={() => selectedFamily && setFamilyEditor(selectedFamily)} disabled={!selectedFamily || savingPublicProfile}>Editar</button>
+                        </div>
                         <div className="col-md-6">
                           <label className="form-label" htmlFor="landingTitulo">Titulo publico</label>
                           <input id="landingTitulo" className="form-control" style={inputStyle} value={publicProfile.landing_titulo || ''} onChange={(e) => updatePublicProfile('landing_titulo', e.target.value)} placeholder={form.nombre || 'Nombre del plan'} />
@@ -786,6 +1052,26 @@ export default function SaasPlansPage() {
                         </div>
                       </div>
 
+                      <div className="border rounded p-3 mt-4 bg-light-subtle">
+                        <div className="d-flex align-items-start justify-content-between gap-3 flex-wrap mb-3">
+                          <div><div className="fw-bold">Oferta pública por ciclo</div><div className="text-muted small">Edita la presentación mensual o anual. Las emisiones son contenido comercial y no crean ni descuentan cupos fiscales Laravel.</div></div>
+                          <div className="btn-group" role="group" aria-label="Ciclo de oferta a editar">
+                            {(['ANUAL', 'MENSUAL'] as SaasCiclo[]).map((ciclo) => <button key={ciclo} type="button" className={`btn btn-sm ${previewCycle === ciclo ? 'btn-primary' : 'btn-outline-primary'}`} onClick={() => setPreviewCycle(ciclo)}>{ciclo === 'ANUAL' ? 'Anual' : 'Mensual'}</button>)}
+                          </div>
+                        </div>
+                        <div className="border rounded p-3 bg-white">
+                          <div className="d-flex align-items-start justify-content-between gap-2 mb-3"><div><div className="fw-semibold">{previewCycle === 'ANUAL' ? 'Ficha anual' : 'Ficha mensual'}</div><div className="small text-muted">Precio derivado del plan, no editable desde esta ficha.</div></div><span className={`badge ${previewOffer.activa_publicamente ? 'bg-success' : 'bg-secondary'}`}>{previewOffer.activa_publicamente ? 'Visible' : 'Oculta'}</span></div>
+                          <div className="mb-3"><div className="text-muted small">{previewCycle === 'ANUAL' ? 'Equivalente mensual' : 'Precio mensual'}</div><div className="fs-4 fw-bold">$ {money(previewOffer.precio_equivalente_mensual)}</div>{previewCycle === 'ANUAL' && <div className="small text-muted">Facturado $ {money(previewOffer.precio_cobrado)} al año</div>}</div>
+                          <div className="row g-3">
+                            <div className="col-12 col-md-4"><label className="form-label" htmlFor="oferta-emisiones">Cantidad de emisiones</label><input id="oferta-emisiones" aria-label={`Emisiones de facturación electrónica ${previewCycle === 'ANUAL' ? 'anuales' : 'mensuales'}`} className="form-control" type="number" min="0" step="1" placeholder="Sin definir" value={previewOffer.emisiones_facturacion_electronica ?? ''} onChange={(e) => updateOffer(previewCycle, 'emisiones_facturacion_electronica', e.target.value === '' ? null : Number(e.target.value))} /></div>
+                            <div className="col-12 col-md-8"><label className="form-label" htmlFor="oferta-emisiones-titulo">Texto visible en “Incluye”</label><input id="oferta-emisiones-titulo" className="form-control" placeholder={previewCycle === 'ANUAL' ? '3.600 emisiones de facturación electrónica anuales' : '300 emisiones de facturación electrónica mensuales'} value={previewOffer.beneficio_emisiones.titulo || ''} onChange={(e) => updateEmissionBenefit(previewCycle, 'titulo', e.target.value)} /></div>
+                            <div className="col-12 col-md-9"><label className="form-label" htmlFor="oferta-emisiones-descripcion">Explicación para el botón ?</label><textarea id="oferta-emisiones-descripcion" className="form-control" rows={2} placeholder="Explica qué cubren estas emisiones para el comprador." value={previewOffer.beneficio_emisiones.descripcion || ''} onChange={(e) => updateEmissionBenefit(previewCycle, 'descripcion', e.target.value)} /></div>
+                            <div className="col-12 col-md-3"><label className="form-label" htmlFor="oferta-emisiones-icono">Icono</label><input id="oferta-emisiones-icono" className="form-control" placeholder="receipt_long" value={previewOffer.beneficio_emisiones.icono || ''} onChange={(e) => updateEmissionBenefit(previewCycle, 'icono', e.target.value)} /></div>
+                          </div>
+                          <div className="form-check form-switch mt-3"><input id="oferta-activa" className="form-check-input" type="checkbox" checked={previewOffer.activa_publicamente} onChange={(e) => updateOffer(previewCycle, 'activa_publicamente', e.target.checked)} /><label className="form-check-label" htmlFor="oferta-activa">Oferta visible públicamente</label></div>
+                        </div>
+                      </div>
+
                       <div className="mt-4 d-flex align-items-center justify-content-between gap-2 flex-wrap">
                         <div>
                           <strong className="small d-block">Matriz editorial de funciones</strong>
@@ -797,8 +1083,11 @@ export default function SaasPlansPage() {
                               Reportes contables a Precontabilidad
                             </button>
                           )}
+                          <button ref={featureImportTriggerRef} className="btn btn-primary btn-sm" type="button" onClick={() => void openFeatureImport()}>
+                            Agregar funciones existentes
+                          </button>
                           <button className="btn btn-outline-secondary btn-sm" type="button" onClick={addBenefit}>
-                            Agregar funcion
+                            Crear función manual
                           </button>
                         </div>
                       </div>
@@ -916,19 +1205,12 @@ export default function SaasPlansPage() {
                           <span className="border rounded px-2 py-1 small">{publicProfile.landing_icono || '-'}</span>
                         </div>
 
-                        <div className="row g-2 mb-3">
-                          <div className="col-6">
-                            <div className="border rounded p-2 bg-white">
-                              <div className="text-muted small">Mensual</div>
-                              <strong>$ {money(form.precio_mensual)}</strong>
-                            </div>
-                          </div>
-                          <div className="col-6">
-                            <div className="border rounded p-2 bg-white">
-                              <div className="text-muted small">Anual</div>
-                              <strong>$ {money(form.precio_anual)}</strong>
-                            </div>
-                          </div>
+                        <div className="small text-muted mb-3">Vista previa: <strong>{previewCycle === 'ANUAL' ? 'oferta anual' : 'oferta mensual'}</strong></div>
+
+                        <div className="border rounded p-3 bg-white mb-3">
+                          <div className="text-muted small">{previewCycle === 'ANUAL' ? 'Equivalente mensual' : 'Mensual'}</div>
+                          <div className="fs-4 fw-bold">$ {money(previewOffer.precio_equivalente_mensual)} <span className="fs-6 fw-normal">/ mes</span></div>
+                          {previewCycle === 'ANUAL' && <div className="small text-muted mt-1">Facturado $ {money(previewOffer.precio_cobrado)} al año</div>}
                         </div>
 
                         <div className="d-flex flex-wrap gap-2 mb-3">
@@ -939,6 +1221,13 @@ export default function SaasPlansPage() {
 
                         <div className="fw-bold small mb-2">Incluye</div>
                         <div className="d-flex flex-column gap-2">
+                          {previewOffer.beneficio_emisiones.titulo && (
+                            <div className="d-flex align-items-start gap-2 small">
+                              <span className="badge rounded-pill text-bg-success">✓</span>
+                              <span className="flex-grow-1">{previewOffer.beneficio_emisiones.titulo}</span>
+                              <button type="button" className="btn btn-sm btn-outline-primary py-0 px-2" title={previewOffer.beneficio_emisiones.descripcion || 'Sin explicación'} aria-label={`${previewOffer.beneficio_emisiones.titulo}: ${previewOffer.beneficio_emisiones.descripcion || 'Sin explicación'}`}>?</button>
+                            </div>
+                          )}
                           {publicProfile.beneficios.length === 0 ? (
                             <div className="text-muted small">Sin funciones para previsualizar.</div>
                           ) : publicProfile.beneficios.map((benefit, index) => (
@@ -982,6 +1271,101 @@ export default function SaasPlansPage() {
         diagnostic={supportBlockDiagnostic}
         onClose={() => setSupportBlockDiagnostic(null)}
       />
+      {showFeatureImport && <div
+        className="modal d-block"
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="public-feature-import-title"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            closeFeatureImport();
+          }
+        }}
+      >
+        <div className="modal-dialog modal-lg modal-dialog-scrollable"><div className="modal-content">
+          <div className="modal-header">
+            <div>
+              <h5 id="public-feature-import-title" className="modal-title">Agregar funciones existentes</h5>
+              <div className="text-muted small">El catálogo es editorial: no modifica capacidades, permisos ni suscripciones.</div>
+            </div>
+            <button ref={featureImportCloseRef} type="button" className="btn-close" aria-label="Cerrar" onClick={closeFeatureImport} disabled={loadingAvailableFeatures || importingFeatures} />
+          </div>
+          <div className="modal-body">
+            <label className="form-label" htmlFor="public-feature-search">Buscar función</label>
+            <input
+              id="public-feature-search"
+              className="form-control mb-3"
+              placeholder="Título, explicación o código"
+              value={featureSearch}
+              disabled={loadingAvailableFeatures || importingFeatures}
+              onChange={(event) => setFeatureSearch(event.target.value)}
+            />
+
+            {loadingAvailableFeatures ? (
+              <div className="text-muted" role="status">Cargando funciones disponibles…</div>
+            ) : availableFeaturesError ? (
+              <div className="alert alert-warning mb-0" role="alert">{availableFeaturesError}</div>
+            ) : filteredAvailableFeatures.length === 0 ? (
+              <div className="text-muted" role="status">No hay funciones disponibles para mostrar.</div>
+            ) : (
+              <div className="list-group">
+                {filteredAvailableFeatures.map((feature) => {
+                  const selectedForImport = selectedFeatureIds.includes(feature.id_funcion_publica);
+                  const optionId = `public-feature-${feature.id_funcion_publica}`;
+                  return (
+                    <div key={feature.id_funcion_publica} className={`list-group-item d-flex gap-3 align-items-start ${feature.importada ? 'bg-light' : ''}`}>
+                      <input
+                        id={optionId}
+                        className="form-check-input mt-1"
+                        type="checkbox"
+                        checked={selectedForImport}
+                        aria-label={`Seleccionar ${feature.titulo}`}
+                        disabled={feature.importada || importingFeatures}
+                        onChange={() => toggleFeatureSelection(feature.id_funcion_publica)}
+                      />
+                      <span className="flex-grow-1">
+                        <span className="d-flex align-items-center gap-2 flex-wrap">
+                          <MI name={feature.icono || 'check_circle'} size={20} />
+                          <strong>{feature.titulo}</strong>
+                          {feature.importada && <span className="badge text-bg-secondary">Ya agregada</span>}
+                          {!feature.activa && <span className="badge text-bg-light border text-dark">Inactiva</span>}
+                          {feature.codigo_capacidad && <span className="badge text-bg-light border text-dark">{feature.codigo_capacidad}</span>}
+                        </span>
+                        <span className="d-flex align-items-start gap-2 mt-1 text-muted small">
+                          <code>{feature.codigo}</code>
+                          {feature.descripcion && <span className="flex-grow-1">{feature.descripcion}</span>}
+                          {feature.descripcion && <button type="button" className="btn btn-sm btn-outline-primary py-0 px-2" title={feature.descripcion} aria-label={`${feature.titulo}: ${feature.descripcion}`}>?</button>}
+                        </span>
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+          <div className="modal-footer">
+            <button type="button" className="btn btn-outline-secondary" onClick={closeFeatureImport} disabled={loadingAvailableFeatures || importingFeatures}>Cancelar</button>
+            <button type="button" className="btn btn-primary" onClick={() => void importSelectedFeatures()} disabled={loadingAvailableFeatures || importingFeatures || selectedFeatureIds.length === 0}>
+              {importingFeatures ? 'Agregando…' : selectedFeatureIds.length === 1 ? 'Agregar 1 función' : `Agregar ${selectedFeatureIds.length} funciones`}
+            </button>
+          </div>
+        </div></div>
+      </div>}
+      {familyEditor && <div className="modal d-block" tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="public-family-editor-title">
+        <div className="modal-dialog"><div className="modal-content">
+          <div className="modal-header"><h5 id="public-family-editor-title" className="modal-title">{familyEditor.id_familia_publica ? 'Editar familia pública' : 'Nueva familia pública'}</h5><button type="button" className="btn-close" aria-label="Cerrar" onClick={() => !savingFamily && setFamilyEditor(null)} disabled={savingFamily} /></div>
+          <div className="modal-body"><div className="row g-3">
+            <div className="col-md-6"><label className="form-label" htmlFor="familiaCodigo">Código</label><input id="familiaCodigo" className="form-control" value={familyEditor.codigo} disabled={Boolean(familyEditor.id_familia_publica) || savingFamily} onChange={(e) => setFamilyEditor({ ...familyEditor, codigo: e.target.value.toUpperCase() })} /><div className="form-text">El código no se cambia después de crear la familia.</div></div>
+            <div className="col-md-6"><label className="form-label" htmlFor="familiaNombre">Nombre</label><input id="familiaNombre" className="form-control" value={familyEditor.nombre} disabled={savingFamily} onChange={(e) => setFamilyEditor({ ...familyEditor, nombre: e.target.value })} /></div>
+            <div className="col-12"><label className="form-label" htmlFor="familiaDescripcion">Descripción</label><textarea id="familiaDescripcion" className="form-control" rows={2} value={familyEditor.descripcion || ''} disabled={savingFamily} onChange={(e) => setFamilyEditor({ ...familyEditor, descripcion: e.target.value })} /></div>
+            <div className="col-md-6"><label className="form-label" htmlFor="familiaOrden">Orden</label><input id="familiaOrden" className="form-control" type="number" value={familyEditor.orden} disabled={savingFamily} onChange={(e) => setFamilyEditor({ ...familyEditor, orden: Number(e.target.value || 0) })} /></div>
+            <div className="col-md-6 d-flex align-items-end"><div className="form-check form-switch mb-2"><input id="familiaActiva" className="form-check-input" type="checkbox" checked={familyEditor.activa} disabled={savingFamily} onChange={(e) => setFamilyEditor({ ...familyEditor, activa: e.target.checked })} /><label className="form-check-label" htmlFor="familiaActiva">Familia activa</label></div></div>
+          </div></div>
+          <div className="modal-footer"><button type="button" className="btn btn-outline-secondary" onClick={() => setFamilyEditor(null)} disabled={savingFamily}>Cancelar</button><button type="button" className="btn btn-primary" onClick={() => void saveFamily()} disabled={savingFamily}>{savingFamily ? 'Guardando...' : 'Guardar familia'}</button></div>
+        </div></div>
+      </div>}
     </PageLayout>
   );
 }

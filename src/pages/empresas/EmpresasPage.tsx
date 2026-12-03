@@ -3,7 +3,15 @@ import { useSelector } from 'react-redux';
 import type { RootState } from '../../store/store';
 import Swal from 'sweetalert2';
 import PageLayout from '../../layout/PageLayout';
-import { TIPO_NEGOCIO_LABELS, listEmpresas, setEmpresaEstado, type Empresa, type TipoNegocio } from '../../api/adminEmpresas';
+import {
+    TIPO_NEGOCIO_LABELS,
+    getFiscalCuposResumen,
+    listEmpresas,
+    setEmpresaEstado,
+    type Empresa,
+    type FiscalCupoResumen,
+    type TipoNegocio,
+} from '../../api/adminEmpresas';
 
 const valueOrDash = (value?: string | null) => {
     const text = String(value ?? '').trim();
@@ -18,6 +26,8 @@ export default function EmpresasPage() {
     const [limit, setLimit] = useState(25);
     const [offset, setOffset] = useState(0);
     const [loading, setLoading] = useState(false);
+    const [fiscalSummary, setFiscalSummary] = useState<FiscalCupoResumen | null>(null);
+    const [fiscalSummaryLoaded, setFiscalSummaryLoaded] = useState(false);
 
     const page = useMemo(() => Math.floor(offset / limit) + 1, [offset, limit]);
     const pages = useMemo(() => Math.max(1, Math.ceil(total / limit)), [total, limit]);
@@ -38,6 +48,21 @@ export default function EmpresasPage() {
     };
 
     useEffect(() => { load(0, limit); }, []); // eslint-disable-line
+
+    useEffect(() => {
+        let active = true;
+        void getFiscalCuposResumen()
+            .then((result) => {
+                if (active) setFiscalSummary(result.resumen);
+            })
+            .catch(() => {
+                if (active) setFiscalSummary(null);
+            })
+            .finally(() => {
+                if (active) setFiscalSummaryLoaded(true);
+            });
+        return () => { active = false; };
+    }, []);
 
     const onBuscar = async () => {
         await load(0, limit, q);
@@ -112,8 +137,24 @@ export default function EmpresasPage() {
                 >
                     Limpiar
                 </button>
-                <div className="ms-auto" style={{ fontSize: 12, opacity: 0.7 }}>
-                    Total: {total}
+                <div className="ms-auto d-flex align-items-center gap-3" style={{ fontSize: 12 }}>
+                    <div
+                        className={`border rounded ${fiscalSummary?.estado_externo === 'DESACTUALIZADO' || fiscalSummary?.alerta_conciliacion ? 'border-warning' : ''}`}
+                        title="Cupos fiscales Laravel disponibles para asignar a empresas. El backend ya descuenta los cupos comprometidos internamente."
+                        style={{ fontSize: '15.6px', padding: '0.325rem 0.65rem' }}
+                    >
+                        <span className="text-muted me-1">FE disponibles:</span>
+                        <strong>
+                            {!fiscalSummaryLoaded
+                                ? '...'
+                                : fiscalSummary?.disponible_para_asignar === null || fiscalSummary?.disponible_para_asignar === undefined
+                                    ? 'Sin verificar'
+                                    : Number(fiscalSummary.disponible_para_asignar).toLocaleString('es-CO')}
+                        </strong>
+                    </div>
+                    <div style={{ opacity: 0.7 }}>
+                        Total: {total}
+                    </div>
                 </div>
             </form>
 
